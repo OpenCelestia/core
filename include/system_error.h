@@ -98,7 +98,8 @@ typedef int32_t system_error_t;
 #define HARDWARE_MODULE_INPUT           0x08    /* Input module */
 #define HARDWARE_MODULE_AI              0x09    /* AI module */
 #define HARDWARE_MODULE_ETHERNET        0x0A    /* Ethernet module */
-/* 0x0B-0xFF reserved for future expansion */
+#define HARDWARE_MODULE_IPU             0x0B    /* IPU module (canvas blit) */
+/* 0x0C-0xFF reserved for future expansion */
 
 /* ============================================================================
  * Base Error Code Definitions (16-bit, 0-65535, shared by all modules)
