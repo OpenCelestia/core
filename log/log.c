@@ -14,6 +14,8 @@
 #include <stdarg.h>
 #include <sys/time.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "log.h"
 
@@ -64,8 +66,46 @@ static char cLogFilePath[64] = {0};
 
 static log_filter_info log_filter = {0};
 
+#if defined(KERNEL_AOS)
+/* AOS console writer state (see log_print). */
+#include <pthread.h>
+static pthread_mutex_t s_log_console_lock = PTHREAD_MUTEX_INITIALIZER;
+static int s_console_fd = -1;
+#endif
+
 static int log_print(int level, const char* tag, char *str_t, long time_usec,char *buf)
 {
+#if defined(KERNEL_AOS)
+    /* AOS: stdout is often unbound, so write plain lines to /dev/console
+     * (same path as boot_mark_early). No ANSI: escape fragments corrupt the
+     * serial terminal. s_log_console_lock serializes writes; AOS serial
+     * output shreds when two threads race mid-line. Other products keep the
+     * colored printf below. */
+    char full_buf[LOG_BUF_LEN + 128];
+    int full_len;
+
+    (void)level;
+    full_len = snprintf(full_buf, sizeof(full_buf), "[%s][%s %03ld] %s\n",
+                        tag, str_t, time_usec / 1000, buf);
+    if (full_len <= 0)
+        return LOG_OK;
+    if ((size_t)full_len >= sizeof(full_buf))
+        full_len = (int)sizeof(full_buf) - 1;
+
+    pthread_mutex_lock(&s_log_console_lock);
+    if (s_console_fd < 0)
+        s_console_fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+    if (s_console_fd >= 0) {
+        if (write(s_console_fd, full_buf, (size_t)full_len) < 0) {
+            close(s_console_fd);
+            s_console_fd = -1;
+        }
+    } else {
+        (void)write(STDERR_FILENO, full_buf, (size_t)full_len);
+    }
+    pthread_mutex_unlock(&s_log_console_lock);
+    return LOG_OK;
+#else
 /* color select and syslog write judge */
     switch (level) {
     case LOG_FATAL:
@@ -96,6 +136,7 @@ static int log_print(int level, const char* tag, char *str_t, long time_usec,cha
         break;
     }
     return LOG_OK;
+#endif
 }
 
 static int log_print_filter(int level,long long ptime,char* buf)
