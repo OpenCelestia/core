@@ -55,6 +55,12 @@ OBJS := $(patsubst %.c,$(BUILD_DIR)/%.o,$(SOURCES))
 # Include paths
 INCLUDE := -I$(MODULE_ROOT)/include
 INCLUDE += -I$(MODULE_ROOT)/memory                      # HAL header path (dma_memory_hal.h)
+# Product-generated config.h (out/<product>/build/project/include, exported by
+# build.sh). Lets per-product resource knobs (e.g. CONFIG_MEM_COMPACT in
+# thread/thread.c) gate without leaking config.h into install/include.
+ifdef PROJECT_GEN_INCLUDE_DIR
+INCLUDE += -I$(PROJECT_GEN_INCLUDE_DIR)
+endif
 # Third-party library headers (from install directory, not source directory)
 # Note: Always add include paths even if conditionally used, so conditional compilation in source files works
 # All third-party headers must be installed to $(THIRD_PARTY_INSTALL_DIR) before compiling system/core

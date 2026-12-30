@@ -146,10 +146,25 @@ int thread_create(int *handle, thread_function_t function, void *param, const ch
 
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
-	int size = 100 * 1024;
-	if(stack_size > size)
-	{
+	/* stack_size<=0 default: 32KB when CONFIG_MEM_COMPACT, else 100KB. */
+#if defined(__has_include)
+#if __has_include("config.h")
+#include "config.h"
+#endif
+#endif
+#if defined(CONFIG_MEM_COMPACT) && (CONFIG_MEM_COMPACT - 0 != 0)
+#define THREAD_STACK_DEFAULT	(32 * 1024)
+#else
+#define THREAD_STACK_DEFAULT	(100 * 1024)
+#endif
+	int size;
+	if (stack_size <= 0) {
+		size = THREAD_STACK_DEFAULT;
+	} else {
 		size = stack_size;
+		if (size < 16 * 1024) {
+			size = 16 * 1024;
+		}
 	}
 	info->stack_size = size;
 	info->priority = priority;
@@ -163,6 +178,8 @@ int thread_create(int *handle, thread_function_t function, void *param, const ch
         ret = pthread_attr_setschedparam(&attr, &sched_par);
 		if(ret)
 		{
+			info->thread_index = 0;
+			info->thread_handle = 0;
 			g_mutex_unlock(&g_thread_manager.mutex);
 			log_error("pthread_attr_setschedparam failed in thread_create: %s, error_code=%d", 
 			          strerror(ret), THREAD_ERROR_OPERATION_FAILED);
@@ -175,6 +192,8 @@ int thread_create(int *handle, thread_function_t function, void *param, const ch
 	pthread_attr_destroy(&attr);
 	if(ret)
 	{
+		info->thread_index = 0;
+		info->thread_handle = 0;
 		g_mutex_unlock(&g_thread_manager.mutex);
 		log_error("pthread_create failed in thread_create: ret=%d, error_code=%d", ret, THREAD_ERROR_CREATE_FAILED);
 		return THREAD_ERROR_CREATE_FAILED;
@@ -184,7 +203,7 @@ int thread_create(int *handle, thread_function_t function, void *param, const ch
 
 	g_mutex_unlock(&g_thread_manager.mutex);
 
-	log_info("thread '%s' created, handle=%d index=%d", info->name, info->thread_handle, info->thread_index);
+	log_debug("thread '%s' created, handle=%d index=%d", info->name, info->thread_handle, info->thread_index);
 
 	return THREAD_OK;
 }

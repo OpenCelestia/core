@@ -70,12 +70,38 @@ mutex_impl_free(pthread_mutex_t *mutex)
 }
 
 
+/* Direct impl access. Only valid where an impl is guaranteed to exist:
+ * g_mutex_unlock() runs after a successful lock, which (via
+ * mutex_acquire_impl) has already published the impl pointer. */
 static pthread_mutex_t *
 mutex_get_impl(GMutex *mutex)
 {
-    /* Simplified implementation: mutex is always initialized in g_mutex_init() */
     pthread_mutex_t *impl = (pthread_mutex_t *)mutex->p;
     return impl;
+}
+
+/* GLib semantics (see g_mutex_init() docs above): "It is not necessary to
+ * initialize a mutex that has been statically allocated" — a zero-filled
+ * GMutex must be usable directly. The first lock publishes a fresh impl with
+ * a CAS so concurrent first-lockers agree on one impl; losers free their
+ * spare and use the winner's. Callers that did run g_mutex_init() keep the
+ * original fast path (impl already set). */
+static pthread_mutex_t *
+mutex_acquire_impl(GMutex *mutex)
+{
+  pthread_mutex_t *impl;
+
+  for (;;)
+  {
+    impl = mutex->p;
+    if G_LIKELY (impl != NULL)
+      return impl;
+
+    impl = mutex_impl_new();
+    if (__sync_bool_compare_and_swap(&mutex->p, NULL, impl))
+      return impl;
+    mutex_impl_free(impl);
+  }
 }
 
 
@@ -157,7 +183,7 @@ g_mutex_lock(GMutex *mutex)
 {
   int status;
 
-  if G_UNLIKELY ((status = pthread_mutex_lock(mutex_get_impl(mutex))) != 0)
+  if G_UNLIKELY ((status = pthread_mutex_lock(mutex_acquire_impl(mutex))) != 0)
     thread_abort(status, "pthread_mutex_lock");
 }
 
@@ -201,7 +227,7 @@ g_mutex_trylock(GMutex *mutex)
 {
   int status;
 
-  if G_LIKELY ((status = pthread_mutex_trylock(mutex_get_impl(mutex))) == 0)
+  if G_LIKELY ((status = pthread_mutex_trylock(mutex_acquire_impl(mutex))) == 0)
     return 1;
 
   if G_UNLIKELY (status != EBUSY)

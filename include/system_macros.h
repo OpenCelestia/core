@@ -57,6 +57,22 @@
 #endif
 
 /* ============================================================================
+ * Memory Class Macros
+ * ============================================================================ */
+
+/**
+ * @brief Thread stack size by memory class (CONFIG_MEM_COMPACT or not).
+ */
+#if defined(CONFIG_MEM_COMPACT)
+#define SYSTEM_STACK_SIZE(compact, normal)      (compact)
+#define SYSTEM_STACK_COMPACT(attr, size)        ((void)pthread_attr_setstacksize((attr), (size)))
+#else
+#define SYSTEM_STACK_SIZE(compact, normal)      (normal)
+/** Keep the platform default stack unless the product is memory compact. */
+#define SYSTEM_STACK_COMPACT(attr, size)        ((void)(attr))
+#endif
+
+/* ============================================================================
  * Include Specialized Macro Headers (Backward Compatibility)
  * ============================================================================ */
 

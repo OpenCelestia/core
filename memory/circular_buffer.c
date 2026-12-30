@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 #include "gthread.h"
 #include "log.h"
@@ -100,6 +101,13 @@ int circular_buffer_destroy(circular_buffer_handle_t handle)
 
 	if(p_handle)
 	{
+		/* A reload race can leave a broadcast with a freed/garbage handle.
+		 * g_mutex_clear() on that address is an alignment fault (seen as
+		 * DFAR=0x00a5fefe on the nebula uplink thread). */
+		if (((uintptr_t)p_handle & 3u) != 0 || (uintptr_t)p_handle < 0x1000u) {
+			log_error("circular_buffer_destroy: invalid handle %p", p_handle);
+			return -1;
+		}
 		g_mutex_clear(&p_handle->mutex);
 
 		void *tmp = p_handle->mem_start;

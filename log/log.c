@@ -75,6 +75,11 @@ static int s_console_fd = -1;
 
 static int log_print(int level, const char* tag, char *str_t, long time_usec,char *buf)
 {
+#if defined(__has_include)
+#if __has_include("config.h")
+#include "config.h"
+#endif
+#endif
 #if defined(KERNEL_AOS)
     /* AOS: stdout is often unbound, so write plain lines to /dev/console
      * (same path as boot_mark_early). No ANSI: escape fragments corrupt the
@@ -85,14 +90,50 @@ static int log_print(int level, const char* tag, char *str_t, long time_usec,cha
     int full_len;
 
     (void)level;
+#ifdef CONFIG_LOG_RING_DEV
+    /* mira: app logs go to /dev/mira_log (kernel chardev into the console
+     * ring, the single queue kernel prints use). The closed /dev/console
+     * stack appends CRLF per write (blank lines) and /dev/uart0 interleaves
+     * with polling putch writers. Format keeps no trailing \n. */
+    full_len = snprintf(full_buf, sizeof(full_buf), "[%s][%s %03ld] %s",
+                        tag, str_t, time_usec / 1000, buf);
+#else
     full_len = snprintf(full_buf, sizeof(full_buf), "[%s][%s %03ld] %s\n",
                         tag, str_t, time_usec / 1000, buf);
+#endif
     if (full_len <= 0)
         return LOG_OK;
     if ((size_t)full_len >= sizeof(full_buf))
         full_len = (int)sizeof(full_buf) - 1;
 
     pthread_mutex_lock(&s_log_console_lock);
+#ifdef CONFIG_LOG_RING_DEV
+    if (s_console_fd < 0)
+        s_console_fd = open("/dev/mira_log", O_WRONLY | O_NOCTTY);
+    if (s_console_fd >= 0) {
+        while (full_len > 0 && (full_buf[full_len - 1] == '\n' ||
+                                full_buf[full_len - 1] == '\r'))
+            full_len--;
+        /* ring drain (uart_write) does no CR expansion: explicit \r\n */
+        if (full_len >= (int)sizeof(full_buf) - 2)
+            full_len = (int)sizeof(full_buf) - 3;
+        full_buf[full_len++] = '\r';
+        full_buf[full_len++] = '\n';
+        full_buf[full_len] = '\0';
+        if (write(s_console_fd, full_buf, (size_t)full_len) < 0) {
+            close(s_console_fd);
+            s_console_fd = -1;
+        }
+        pthread_mutex_unlock(&s_log_console_lock);
+        return LOG_OK;
+    }
+    /* /dev/console fallback: put a \n back or its lines merge */
+    if (full_len > 0 && full_buf[full_len - 1] != '\n' &&
+        full_len < (int)sizeof(full_buf) - 1) {
+        full_buf[full_len++] = '\n';
+        full_buf[full_len] = '\0';
+    }
+#endif
     if (s_console_fd < 0)
         s_console_fd = open("/dev/console", O_WRONLY | O_NOCTTY);
     if (s_console_fd >= 0) {
